@@ -1,0 +1,203 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>3D Molecule Generator</title>
+  <link rel="stylesheet" href="{% static 'molgen/css/style.css' %}">
+  <script src="https://unpkg.com/3dmol/build/3Dmol-min.js"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      margin: 0;
+      padding: 0;
+      background-color: #0d1117;
+      color: #fff;
+      overflow-x: hidden;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 50px auto;
+      position: relative;
+      z-index: 2;
+      text-align: center;
+    }
+
+    h1 { font-size: 2.8rem; margin-bottom: 20px; color: #00ffc6; text-shadow: 0 0 10px #00ffc6, 0 0 20px #00ffc6; }
+    .input-row { display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 15px; }
+    input { padding: 10px 15px; font-size: 16px; border-radius: 8px; border: none; width: 300px; background: #1b1f27; color: #fff; outline: none; box-shadow: 0 0 5px #00ffc6; transition: all 0.3s ease; }
+    input:focus { box-shadow: 0 0 15px #00ffc6; }
+    button { padding: 10px 20px; font-size: 16px; font-weight: bold; border-radius: 8px; border: none; cursor: pointer; background: #00ffc6; color: #0d1117; transition: all 0.3s ease; }
+    button:hover { background: #00e0a3; transform: scale(1.05); }
+
+    #status { margin-top: 10px; font-weight: bold; color: #00ffc6; }
+    #props { margin-top: 5px; font-family: monospace; background-color: #1b1f27; padding: 10px; border-radius: 8px; border: 1px solid #00ffc6; color: #fff; }
+    #viewer { width: 100%; height: 500px; margin-top: 20px; border-radius: 12px; border: 1px solid #00ffc6; background-color: #1b1f27; position: relative; box-shadow: 0 0 20px #00ffc6; }
+    #labels { margin-top: 15px; }
+    .atom-label { display: inline-block; padding: 5px 10px; margin: 4px; border-radius: 6px; border: 1px solid #00ffc6; cursor: pointer; transition: all 0.3s ease; color: #00ffc6; }
+    .atom-label:hover { background: #00ffc6; color: #0d1117; transform: scale(1.1); box-shadow: 0 0 10px #00ffc6; }
+    .highlight { background: #00e0a3 !important; color: #0d1117 !important; }
+    #adjacency-output { background: #1b1f27; color: #fff; padding: 10px; border-radius: 8px; margin-top: 10px; font-family: monospace; border: 1px solid #00ffc6; }
+    #ai-info { background: #1b1f27; color: #00ffc6; padding: 15px; border-radius: 8px; margin-top: 15px; border: 1px solid #00ffc6; font-family: monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>3D Molecule Generator</h1>
+
+    <div class="input-row">
+      <input type="text" id="input_text" placeholder="Enter molecule name or SMILES" size="40">
+      <button id="generate-btn">Generate</button>
+    </div>
+
+    <div id="status"></div>
+    <div id="props"></div>
+    <div id="viewer"></div>
+
+    <h3>Atoms</h3>
+    <div id="labels"></div>
+
+    <h3>Connections (adjacency)</h3>
+    <pre id="adjacency-output">No molecule generated yet.</pre>
+
+    <h3>🧠 AI Insights</h3>
+    <pre id="ai-info">No AI info yet.</pre>
+  </div>
+
+  <script>
+    const input = document.getElementById('input_text');
+    const btn = document.getElementById('generate-btn');
+    const status = document.getElementById('status');
+    const propsDiv = document.getElementById('props');
+    const labelsDiv = document.getElementById('labels');
+    const adjacencyDiv = document.getElementById('adjacency-output');
+    const aiDiv = document.getElementById('ai-info');
+    const viewerDiv = document.getElementById('viewer');
+
+    let viewer = $3Dmol.createViewer(viewerDiv, {backgroundColor: 'white'});
+
+    // CSRF token for Django POST
+    function getCookie(name) {
+      let cookieValue = null;
+      if (document.cookie && document.cookie !== '') {
+        const cookies = document.cookie.split(';');
+        for (let i = 0; i < cookies.length; i++) {
+          const cookie = cookies[i].trim();
+          if (cookie.substring(0, name.length + 1) === (name + '=')) {
+            cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+            break;
+          }
+        }
+      }
+      return cookieValue;
+    }
+    const csrftoken = getCookie('csrftoken');
+
+    async function generateMolecule(value = null) {
+      const val = (value || input.value).trim();
+      if (!val) {
+        status.textContent = "Please enter a molecule name or SMILES.";
+        return;
+      }
+
+      status.textContent = "Generating molecule...";
+      propsDiv.innerHTML = "";
+      labelsDiv.innerHTML = "";
+      adjacencyDiv.textContent = "Loading...";
+      aiDiv.textContent = "Loading AI info...";
+
+      const fd = new FormData();
+      fd.append("input_text", val);
+
+      try {
+        const res = await fetch("{% url 'generate' %}", {
+          method: "POST",
+          body: fd,
+          headers: {'X-CSRFToken': csrftoken}
+        });
+        const data = await res.json();
+        if (!data.success) {
+          status.textContent = data.message;
+          adjacencyDiv.textContent = "";
+          aiDiv.textContent = "";
+          return;
+        }
+
+        // Status + suggestions
+        let statusHTML = `Using molecule: <b>${data.used_name}</b>`;
+        if (!data.exact_match && data.suggestions.length) {
+          statusHTML += " — Did you mean: ";
+          data.suggestions.forEach((s, idx) => {
+            const span = `<span class="suggestion" onclick="generateMolecule('${s}')">${s}</span>`;
+            statusHTML += span;
+            if (idx < data.suggestions.length - 1) statusHTML += ", ";
+          });
+          statusHTML += "?";
+        }
+        status.innerHTML = statusHTML;
+
+        // Properties
+        propsDiv.innerHTML = `Formula: ${data.properties.Formula} | Number of atoms: ${data.properties.NumAtoms}`;
+
+        // Atom labels clickable
+        labelsDiv.innerHTML = '';
+        const atomModels = [];
+        const atomsInViewer = viewer.getModel() ? viewer.getModel().selectedAtoms({}) : [];
+        data.atoms.forEach((atom, idx) => {
+          const el = document.createElement('span');
+          el.className = 'atom-label';
+          el.textContent = atom;
+          el.dataset.index = idx;
+          el.addEventListener('click', () => {
+            document.querySelectorAll('.atom-label').forEach(x=>x.classList.remove('highlight'));
+            el.classList.add('highlight');
+
+            const atomObj = atomModels[idx];
+            if(atomObj){
+              viewer.setStyle({}, {stick:{}});
+              viewer.setStyle({serial: atomObj.serial}, {stick:{color:'yellow', radius:0.3}});
+              viewer.render();
+            }
+
+            const lines = Object.keys(data.adjacency).map(k => `${k} -> ${data.adjacency[k].join(", ")}`);
+            adjacencyDiv.textContent = lines.join("\n");
+          });
+          labelsDiv.appendChild(el);
+        });
+
+        // Show adjacency immediately
+        const lines = Object.keys(data.adjacency).map(k => `${k} -> ${data.adjacency[k].join(", ")}`);
+        adjacencyDiv.textContent = lines.join("\n");
+
+        // Load 3D molecule
+        viewer.clear();
+        viewer.addModel(data.molblock, "mol");
+        viewer.setStyle({}, {stick:{}});
+        const atomObjs = viewer.getModel().selectedAtoms({});
+        data.atoms.forEach((label, idx) => {
+          const atom = atomObjs[idx];
+          if(atom){
+            viewer.addLabel(label, {position: {x: atom.x, y: atom.y, z: atom.z}, backgroundColor: 'white', fontColor: 'black', fontSize: 12, showBackground: true});
+            atomModels.push(atom);
+          }
+        });
+        viewer.zoomTo();
+        viewer.render();
+
+        // Show AI info
+        aiDiv.textContent = data.ai_info || "No AI info available for this molecule.";
+
+      } catch (err) {
+        console.error(err);
+        status.textContent = "Error generating molecule.";
+        adjacencyDiv.textContent = "";
+        aiDiv.textContent = "";
+      }
+    }
+
+    btn.addEventListener('click', () => generateMolecule());
+    input.addEventListener('keypress', (e) => { if(e.key === "Enter") generateMolecule(); });
+  </script>
+</body>
+</html>

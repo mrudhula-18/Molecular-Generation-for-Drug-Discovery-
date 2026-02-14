@@ -1,0 +1,26 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>3D Molecule Generator</title>
+  <link rel="stylesheet" href="{% static 'molgen/css/style.css' %}">
+  <script src="https://unpkg.com/3dmol/build/3Dmol-min.js"></script>
+  <script src="{% static 'molgen/js/viewer.js' %}"></script>
+</head>
+<body>
+  <div class="container">
+    <input type="hidden" id="csrf_token" value={% csrf_token %}
+    <h1>3D Molecule Generator</h1>
+
+    <div class="input-row">
+      <input type="text" id="input_text" placeholder="Enter SMILES (e.g., CCO)" size="40">
+      <button onclick="generateMolecule()">Generate</button>
+    </div>
+
+    <div id="status"></div>
+    <div id="props"></div>
+    <div id="viewer"></div>
+  </div>
+</body>
+</html>
